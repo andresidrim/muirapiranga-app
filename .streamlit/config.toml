@@ -1,0 +1,11 @@
+[theme]
+primaryColor = "#1F6F5C"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"
