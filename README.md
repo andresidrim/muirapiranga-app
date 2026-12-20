@@ -33,10 +33,13 @@ streamlit run app/main.py
 | davi.lessa@muirapiranga-case.com.br | comercial (**inativo**: não entra) |
 
 **Assistente (Gemini):** copie `.env.example` para `.env` e preencha `GEMINI_API_KEY`. O `.env` fica fora do Git.
-Para usar outro modelo, defina `GEMINI_MODEL` (padrão: `gemini-2.5-flash`). Sem chave, o resto do app funciona normalmente.
+O `.env.example` já fixa `GEMINI_MODEL=gemini-3.5-flash-lite`: nos testes, os modelos Flash maiores do plano
+gratuito vinham sobrecarregados (erros 503/504) e o Lite respondeu de forma estável. Sem essa linha, o app escolhe
+sozinho o Flash mais novo disponível, pulando os que não existem ou não têm cota. Sem chave, o resto do app funciona normalmente.
 
-**Testes:** `pytest` (52 testes: regras de venda, aprovação e distrato; números de referência das análises;
-proteções do assistente, com um LLM falso no lugar do Gemini).
+**Testes:** `source .venv/bin/activate && pytest` (no Windows: `.venv\Scripts\activate` e `pytest`).
+São 57 testes: regras de venda, aprovação e distrato; números de referência das análises; proteções e
+comportamento do assistente, com um LLM falso no lugar do Gemini.
 
 ## Telas
 
@@ -168,6 +171,10 @@ Usar a política de hoje em vez da vigente na data da venda daria 187 contratos.
   limite de 1.000 linhas e 5 segundos. Nenhuma dessas proteções depende de o modelo "se comportar".
 - **Autocorreção:** se o SQL falhar, o modelo recebe o erro e tem uma chance de corrigir.
 - **Contexto:** as duas perguntas anteriores entram no prompt, para continuações como "e por corretor?".
+- **Desempenho e transparência:** a tela mostra cada etapa enquanto acontece e, depois, quanto tempo cada uma levou
+  e qual modelo respondeu. A geração do SQL usa raciocínio baixo e a redação da resposta, mínimo (só resume a
+  tabela). Cada chamada tem limite de 45 s; se o modelo estiver sobrecarregado ou lento, o app tenta de novo uma vez
+  e depois troca de modelo, avisando na tela.
 
 ## Parte aberta: painel de qualidade dos dados
 
@@ -187,7 +194,8 @@ nunca pagou).
 - Vendas novas não geram plano de parcelas: o teste pede unidade, cliente e valor. Por isso o distrato
   de uma venda feita pela aplicação não tem parcelas para cancelar.
 - O assistente pode errar a interpretação de uma pergunta: por isso a consulta e os registros ficam sempre à vista.
-  O plano gratuito do Gemini tem limite de requisições por minuto (cada pergunta usa 2 chamadas, 3 se precisar corrigir).
+  No plano gratuito do Gemini há limite de requisições por minuto (cada pergunta usa 2 chamadas, 3 se precisar
+  corrigir) e, em horário de pico, os modelos maiores ficam sobrecarregados; por isso o padrão é o Flash-Lite.
 - O preço de tabela é o atual da unidade; não há histórico de preço. O desconto de vendas antigas
   pode estar distorcido se a tabela foi reajustada.
 - O CPF é validado só pelo formato (11 dígitos), porque os CPFs da base têm dígito verificador
@@ -195,7 +203,6 @@ nunca pagou).
 - SQLite com um processo: adequado para a demonstração, não para muitos usuários simultâneos.
 
 ## Registro de uso de IA
-<!-- TODO: preencher com a sua experiência real -->
 - **Ferramentas:**
 - **O que a IA fez:**
 - **Onde discordei ou corrigi:**
