@@ -26,9 +26,14 @@ if "llm" not in st.session_state:
     except ass.AssistenteErro as e:
         st.error(str(e))
         st.stop()
+st.caption(f"Modelo: {st.session_state.llm.modelo}")
 if "con_ro" not in st.session_state:
     st.session_state.con_ro = conectar_leitura()
 historico: list[ass.Resposta] = st.session_state.setdefault("historico_assistente", [])
+
+
+def seg(t: float) -> str:
+    return f"{t:.1f} s".replace(".", ",")
 
 
 def mostrar(r: ass.Resposta) -> None:
@@ -36,6 +41,11 @@ def mostrar(r: ass.Resposta) -> None:
         st.markdown(r.pergunta)
     with st.chat_message("assistant"):
         (st.error if r.erro else st.markdown)(r.texto)
+        if r.etapas:
+            detalhe = " · ".join(f"{nome.lower()} {seg(t)}" for nome, t in r.etapas)
+            st.caption(f"⏱ {seg(r.tempo_total)} ({detalhe}) · modelo {r.modelo}")
+        for aviso in r.avisos:
+            st.caption(f"↻ {aviso}")
         if r.sql:
             with st.expander(f"Consulta e registros · {len(r.dados)}{'+' if r.truncado else ''} linha(s)",
                              expanded=bool(r.erro)):
@@ -69,8 +79,15 @@ if not historico:
 
 pergunta = st.chat_input("Ex.: quanto a Torre Jatobá tem em atraso?") or escolhida
 if pergunta:
-    with st.spinner("Consultando os dados..."):
-        r = ass.perguntar(pergunta, u, st.session_state.llm, st.session_state.con_ro, historico, con())
+    with st.chat_message("user"):
+        st.markdown(pergunta)
+    with st.status("Consultando os dados…", expanded=True) as status:
+        def progresso(passo: str) -> None:
+            status.update(label=passo)
+            st.write(passo)
+
+        r = ass.perguntar(pergunta, u, st.session_state.llm, st.session_state.con_ro, historico, con(),
+                          progresso=progresso)
     historico.append(r)
     st.rerun()
 

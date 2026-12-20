@@ -84,3 +84,95 @@ def test_sem_chave_avisa(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(ass.AssistenteErro, match=".env"):
         ass.GeminiLLM()
+
+
+def test_escolhe_flash_mais_novo():
+    nomes = ["models/gemini-2.5-flash", "models/gemini-3.6-flash", "models/gemini-3.5-flash-lite",
+             "models/gemini-3.1-pro-preview", "models/gemini-3.6-flash-image", "models/gemini-3.5-flash"]
+    assert ass.ordenar_modelos(nomes) == ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash",
+                                          "gemini-3.5-flash-lite"]
+
+
+def _gemini_falso(generate_content, candidatos):
+    class Modelos:
+        def __init__(self):
+            self.chamados, self.configs = [], []
+
+        def generate_content(self, model, contents, config):
+            self.chamados.append(model)
+            self.configs.append(config)
+            return generate_content(model, config)
+
+    llm = ass.GeminiLLM.__new__(ass.GeminiLLM)
+    llm.cliente = type("C", (), {"models": Modelos()})()
+    llm.candidatos, llm.modelo, llm.controla_pensamento = candidatos, candidatos[0], True
+    return llm
+
+
+def _resposta(texto):
+    return type("R", (), {"text": texto})()
+
+
+def test_pula_modelo_inexistente_ou_sem_cota():
+    from google.genai import errors
+
+    def gerar(model, config):
+        if model == "gemini-9-flash":
+            raise errors.ClientError(404, {"error": {"code": 404, "message": "not found", "status": "NOT_FOUND"}})
+        if model == "gemini-8-flash":
+            raise errors.ClientError(429, {"error": {"code": 429, "message": "quota exceeded, limit: 0",
+                                                     "status": "RESOURCE_EXHAUSTED"}})
+        return _resposta('{"sql": "SELECT 1"}')
+
+    avisos = []
+    llm = _gemini_falso(gerar, ["gemini-9-flash", "gemini-8-flash", "gemini-7-flash"])
+    llm.avisar = avisos.append
+    assert llm.gerar_json("s", "p") == {"sql": "SELECT 1"}
+    assert llm.cliente.models.chamados == llm.candidatos
+    assert llm.modelo == "gemini-7-flash"
+    assert len(avisos) == 2
+
+
+def test_servidor_sobrecarregado_ou_lento_tenta_de_novo_e_troca_de_modelo(monkeypatch):
+    from google.genai import errors
+
+    class ReadTimeout(Exception):
+        pass
+
+    monkeypatch.setattr(ass, "ESPERA_SERVIDOR_S", 0)
+    falhas = iter([errors.ServerError(503, {"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}}),
+                   ReadTimeout("lento")])
+
+    def gerar(model, config):
+        if model == "gemini-9-flash":
+            raise next(falhas)
+        return _resposta("ok")
+
+    llm = _gemini_falso(gerar, ["gemini-9-flash", "gemini-8-flash"])
+    assert llm.gerar_texto("s", "p") == "ok"
+    assert llm.cliente.models.chamados == ["gemini-9-flash", "gemini-9-flash", "gemini-8-flash"]
+
+
+def test_pensamento_reduzido_e_desligado_se_o_modelo_nao_aceitar():
+    from google.genai import errors
+
+    def gerar(model, config):
+        if config.thinking_config is not None:
+            raise errors.ClientError(400, {"error": {"code": 400, "message": "thinking_level is not supported",
+                                                     "status": "INVALID_ARGUMENT"}})
+        return _resposta("ok")
+
+    llm = _gemini_falso(gerar, ["gemini-2-flash"])
+    assert llm.gerar_texto("s", "p") == "ok"
+    configs = llm.cliente.models.configs
+    assert configs[0].thinking_config.thinking_level.value == "MINIMAL"
+    assert configs[1].thinking_config is None and not llm.controla_pensamento
+
+
+def test_mede_etapas_e_informa_progresso(con, ro, carla):
+    passos = []
+    llm = LLMFalso(["SELECT count(*) FROM vw_contrato WHERE vigente"])
+    r = ass.perguntar("Quantos contratos vigentes?", carla, llm, ro, con_log=con, progresso=passos.append)
+    assert [n for n, _ in r.etapas] == ["Gerando a consulta", "Executando a consulta", "Escrevendo a resposta"]
+    assert passos == ["Gerando a consulta…", "Executando a consulta…", "Escrevendo a resposta…"]
+    assert r.tempo_total >= 0 and r.modelo == "-"

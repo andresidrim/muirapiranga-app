@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -14,7 +15,8 @@ from app.core.db import conectar_leitura
 
 MAX_LINHAS = 1000
 TEMPO_MAX_S = 5.0
-MODELO_PADRAO = "gemini-2.5-flash"
+ESPERA_SERVIDOR_S = 2.0
+TIMEOUT_CHAMADA_S = 45
 
 ESQUEMA = """
 Banco SQLite de uma incorporadora. Data de referência: 2026-11-30. Datas em texto ISO (YYYY-MM-DD). Valores em R$.
@@ -96,6 +98,8 @@ class AssistenteErro(Exception):
 
 
 class LLM:
+    modelo = "-"
+    avisar: Callable[[str], None] | None = None
 
     def gerar_json(self, sistema: str, prompt: str) -> dict:
         raise NotImplementedError
@@ -104,38 +108,115 @@ class LLM:
         raise NotImplementedError
 
 
+_FLASH = re.compile(r"^(?:models/)?gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")
+
+
+def ordenar_modelos(nomes: list[str]) -> list[str]:
+    """Modelos Flash estáveis, do mais novo para o mais antigo; Lite por último."""
+    achados = []
+    for n in nomes:
+        m = _FLASH.match(n)
+        if m:
+            achados.append((bool(m.group(2)), -float(m.group(1)), n.removeprefix("models/")))
+    return [n for *_, n in sorted(achados)]
+
+
+def _eh_timeout(e: Exception) -> bool:
+    # A biblioteca muda de cliente HTTP entre versões (httpx, httpx2, aiohttp): reconhece pelo nome.
+    return any("Timeout" in c.__name__ for c in type(e).__mro__)
+
+
 class GeminiLLM(LLM):
     def __init__(self, api_key: str | None = None, modelo: str | None = None):
         from google import genai
+        from google.genai import types
 
         chave = api_key or os.environ.get("GEMINI_API_KEY", "").strip()
         if not chave:
             raise AssistenteErro("Chave do Gemini não configurada. Crie o arquivo .env com GEMINI_API_KEY=... "
                                  "(veja .env.example) e reinicie o app.")
-        self.cliente = genai.Client(api_key=chave)
-        self.modelo = modelo or os.environ.get("GEMINI_MODEL", "").strip() or MODELO_PADRAO
+        # Sem as novas tentativas automáticas da biblioteca: as nossas aparecem na tela.
+        self.cliente = genai.Client(api_key=chave, http_options=types.HttpOptions(
+            timeout=TIMEOUT_CHAMADA_S * 1000, retry_options=types.HttpRetryOptions(attempts=1)))
+        fixo = modelo or os.environ.get("GEMINI_MODEL", "").strip()
+        self.candidatos = [fixo] if fixo else self._modelos_disponiveis()
+        self.modelo = self.candidatos[0]
+        self.controla_pensamento = True
 
-    def _chamar(self, sistema: str, prompt: str, json_mode: bool) -> str:
-        from google.genai import errors, types
+    def _modelos_disponiveis(self) -> list[str]:
+        from google.genai import errors
 
-        cfg = types.GenerateContentConfig(system_instruction=sistema, temperature=0,
-                                          response_mime_type="application/json" if json_mode else None)
         try:
-            resp = self.cliente.models.generate_content(model=self.modelo, contents=prompt, config=cfg)
-        except errors.ClientError as e:
-            if getattr(e, "code", None) == 429:
-                raise AssistenteErro("Limite gratuito do Gemini atingido. Aguarde um minuto e tente de novo.") from e
-            if getattr(e, "code", None) in (400, 401, 403):
-                raise AssistenteErro(f"O Gemini recusou a chave ou o modelo '{self.modelo}': {e.message}") from e
-            if getattr(e, "code", None) == 404:
-                raise AssistenteErro(f"Modelo '{self.modelo}' não encontrado. Ajuste GEMINI_MODEL no .env.") from e
-            raise AssistenteErro(f"Erro do Gemini: {e}") from e
-        except errors.ServerError as e:
-            raise AssistenteErro("O Gemini está indisponível no momento. Tente de novo em instantes.") from e
-        return resp.text or ""
+            nomes = [m.name for m in self.cliente.models.list()
+                     if "generateContent" in (m.supported_actions or [])]
+        except errors.APIError as e:
+            raise AssistenteErro(f"Não consegui listar os modelos do Gemini: {e}") from e
+        candidatos = ordenar_modelos(nomes)
+        if not candidatos:
+            raise AssistenteErro("Nenhum modelo Gemini Flash disponível para esta chave. Defina GEMINI_MODEL no .env.")
+        return candidatos
+
+    def _aviso(self, texto: str) -> None:
+        if self.avisar:
+            self.avisar(texto)
+
+    def _config(self, sistema: str, json_mode: bool, pensamento: str):
+        from google.genai import types
+
+        cfg = {"system_instruction": sistema, "temperature": 0,
+               "response_mime_type": "application/json" if json_mode else None}
+        if self.controla_pensamento:
+            cfg["thinking_config"] = types.ThinkingConfig(thinking_level=pensamento)
+        return types.GenerateContentConfig(**cfg)
+
+    def _chamar(self, sistema: str, prompt: str, json_mode: bool, pensamento: str) -> str:
+        from google.genai import errors
+
+        falhas = 0
+        while True:
+            try:
+                resp = self.cliente.models.generate_content(
+                    model=self.modelo, contents=prompt, config=self._config(sistema, json_mode, pensamento))
+                return resp.text or ""
+            except errors.ClientError as e:
+                if e.code == 400 and self.controla_pensamento and "thinking" in str(e).lower():
+                    self.controla_pensamento = False  # modelo sem nível de raciocínio configurável
+                    continue
+                sem_cota = e.code == 429 and "limit: 0" in str(e)
+                if (e.code == 404 or sem_cota) and self._proximo_modelo(
+                        "não disponível" if e.code == 404 else "sem cota gratuita"):
+                    continue
+                if e.code == 429:
+                    raise AssistenteErro("Limite gratuito do Gemini atingido. Aguarde um minuto e tente de novo.") from e
+                if e.code == 404:
+                    raise AssistenteErro(f"Modelo '{self.modelo}' não encontrado. Ajuste GEMINI_MODEL no .env.") from e
+                raise AssistenteErro(f"O Gemini recusou a chamada ({self.modelo}): {e.message}") from e
+            except Exception as e:
+                if not (isinstance(e, errors.ServerError) or _eh_timeout(e)):
+                    raise
+                motivo = (f"sobrecarregado ({e.code})" if isinstance(e, errors.ServerError)
+                          else f"sem resposta em {TIMEOUT_CHAMADA_S} s")
+                falhas += 1
+                if falhas < 2:
+                    self._aviso(f"{self.modelo} {motivo}; tentando de novo…")
+                    time.sleep(ESPERA_SERVIDOR_S)
+                    continue
+                if self._proximo_modelo(motivo):
+                    falhas = 0
+                    continue
+                raise AssistenteErro(f"O Gemini está indisponível no momento ({self.modelo} {motivo}). "
+                                     "Tente de novo em instantes.") from e
+
+    def _proximo_modelo(self, motivo: str) -> bool:
+        i = self.candidatos.index(self.modelo)
+        if i + 1 >= len(self.candidatos):
+            return False
+        anterior, self.modelo = self.modelo, self.candidatos[i + 1]
+        self._aviso(f"{anterior} {motivo}; usando {self.modelo}.")
+        return True
 
     def gerar_json(self, sistema: str, prompt: str) -> dict:
-        texto = self._chamar(sistema, prompt, json_mode=True)
+        texto = self._chamar(sistema, prompt, json_mode=True, pensamento="LOW")
         try:
             return json.loads(texto)
         except json.JSONDecodeError:
@@ -145,7 +226,8 @@ class GeminiLLM(LLM):
             return json.loads(m.group(0))
 
     def gerar_texto(self, sistema: str, prompt: str) -> str:
-        return self._chamar(sistema, prompt, json_mode=False).strip()
+        # Resumir uma tabela não pede raciocínio: o mínimo deixa esta etapa bem mais rápida.
+        return self._chamar(sistema, prompt, json_mode=False, pensamento="MINIMAL").strip()
 
 
 _PERMITIDO = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
@@ -207,6 +289,13 @@ class Resposta:
     truncado: bool = False
     erro: str | None = None
     tentativas: int = 0
+    modelo: str = "-"
+    etapas: list[tuple[str, float]] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+
+    @property
+    def tempo_total(self) -> float:
+        return sum(t for _, t in self.etapas)
 
 
 def _contexto(historico: list[Resposta]) -> str:
@@ -215,7 +304,7 @@ def _contexto(historico: list[Resposta]) -> str:
     return ("\n\n".join(partes) + "\n\n") if partes else ""
 
 
-def _tabela_para_llm(df: pd.DataFrame, truncado: bool, max_linhas: int = 60) -> str:
+def _tabela_para_llm(df: pd.DataFrame, truncado: bool, max_linhas: int = 40) -> str:
     if df.empty:
         return "(nenhuma linha)"
     txt = df.head(max_linhas).to_csv(index=False)
@@ -226,35 +315,55 @@ def _tabela_para_llm(df: pd.DataFrame, truncado: bool, max_linhas: int = 60) -> 
 
 
 def perguntar(pergunta: str, usuario: Usuario, llm: LLM, con_leitura: sqlite3.Connection | None = None,
-              historico: list[Resposta] | None = None, con_log: sqlite3.Connection | None = None) -> Resposta:
+              historico: list[Resposta] | None = None, con_log: sqlite3.Connection | None = None,
+              progresso: Callable[[str], None] | None = None) -> Resposta:
     pergunta = pergunta.strip()
     r = Resposta(pergunta=pergunta)
     con = con_leitura or conectar_leitura()
     prompt = f"{_contexto(historico or [])}Pergunta: {pergunta}"
+
+    def avisar(texto: str) -> None:
+        r.avisos.append(texto)
+        if progresso:
+            progresso(texto)
+
+    def etapa(nome: str, fn):
+        if progresso:
+            progresso(f"{nome}…")
+        inicio = time.monotonic()
+        try:
+            return fn()
+        finally:
+            r.etapas.append((nome, time.monotonic() - inicio))
+
+    llm.avisar = avisar
     try:
-        gerado = llm.gerar_json(INSTRUCOES_SQL, prompt)
+        gerado = etapa("Gerando a consulta", lambda: llm.gerar_json(INSTRUCOES_SQL, prompt))
         r.sql, r.observacao = (gerado.get("sql") or "").strip(), gerado.get("observacao")
         r.tentativas = 1
         if not r.sql:
             r.texto = r.observacao or "Não encontrei nos dados como responder a essa pergunta."
             return r
         try:
-            r.dados, r.truncado = executar(con, r.sql)
+            r.dados, r.truncado = etapa("Executando a consulta", lambda: executar(con, r.sql))
         except (sqlite3.DatabaseError, AssistenteErro) as e:
-            gerado = llm.gerar_json(INSTRUCOES_SQL, f"{prompt}\n\nSua consulta anterior:\n{r.sql}\n"
-                                                    f"falhou com o erro: {e}\nCorrija-a.")
+            erro = e
+            gerado = etapa("Corrigindo a consulta", lambda: llm.gerar_json(
+                INSTRUCOES_SQL, f"{prompt}\n\nSua consulta anterior:\n{r.sql}\nfalhou com o erro: {erro}\nCorrija-a."))
             r.sql, r.observacao = (gerado.get("sql") or "").strip(), gerado.get("observacao") or r.observacao
             r.tentativas = 2
-            r.dados, r.truncado = executar(con, r.sql)
+            r.dados, r.truncado = etapa("Executando a consulta corrigida", lambda: executar(con, r.sql))
         r.sql = limpar_sql(r.sql)
-        r.texto = llm.gerar_texto(
+        r.texto = etapa("Escrevendo a resposta", lambda: llm.gerar_texto(
             INSTRUCOES_RESPOSTA,
             f"Pergunta: {pergunta}\nPremissa da consulta: {r.observacao or '-'}\nSQL executado:\n{r.sql}\n\n"
-            f"Resultado:\n{_tabela_para_llm(r.dados, r.truncado)}")
+            f"Resultado:\n{_tabela_para_llm(r.dados, r.truncado)}"))
     except (AssistenteErro, sqlite3.DatabaseError) as e:
         r.erro = str(e)
         r.texto = f"Não consegui responder: {e}"
     finally:
+        llm.avisar = None
+        r.modelo = llm.modelo
         _registrar(con_log, usuario, r)
     return r
 
