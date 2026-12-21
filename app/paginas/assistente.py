@@ -6,18 +6,16 @@ from app.ui.componentes import con, usuario
 
 u = usuario()
 st.title("Assistente")
-st.caption("Pergunte sobre os dados em português. Cada resposta mostra a consulta SQL e os registros que a sustentam. "
-           "O assistente só lê: não altera nada.")
+st.caption("Pergunte sobre vendas, carteira e clientes em português. Cada resposta traz os dados que a sustentam. "
+           "O assistente apenas consulta: não altera nenhuma informação.")
 
-with st.expander("📏 Como o assistente funciona"):
+with st.expander("Como o assistente funciona", icon=":material/help:"):
     st.markdown("""
-- O Gemini transforma a pergunta em **uma consulta SQL** sobre as mesmas views tratadas que as telas usam
-  (contrato vigente, cliente deduplicado, parcelas sem duplicatas), então os números batem com as telas.
-- A consulta roda numa **conexão somente leitura**: só `SELECT`, um comando por vez, no máximo 1.000 linhas e 5 segundos.
-  A senha dos usuários nunca é lida.
-- Se a consulta der erro, o modelo recebe a mensagem e tem **uma** chance de corrigir.
-- A resposta em texto é escrita **a partir da tabela retornada**; confira sempre a consulta e os registros abaixo dela.
-- Toda pergunta fica registrada (quem, quando, SQL gerado).
+- A pergunta é transformada em uma consulta aos **mesmos dados corrigidos** que as outras telas usam
+  (venda vigente, cliente sem duplicidade, parcelas sem lançamentos repetidos). Os números batem com as telas.
+- O assistente **só consulta**: não consegue alterar, incluir ou apagar dados, nem ver senhas.
+- A resposta é escrita **a partir dos registros encontrados**, que ficam disponíveis logo abaixo dela para conferência.
+- Toda pergunta fica registrada, com quem perguntou e quando.
 """)
 
 if "llm" not in st.session_state:
@@ -26,7 +24,6 @@ if "llm" not in st.session_state:
     except ass.AssistenteErro as e:
         st.error(str(e))
         st.stop()
-st.caption(f"Modelo: {st.session_state.llm.modelo}")
 if "con_ro" not in st.session_state:
     st.session_state.con_ro = conectar_leitura()
 historico: list[ass.Resposta] = st.session_state.setdefault("historico_assistente", [])
@@ -41,17 +38,17 @@ def mostrar(r: ass.Resposta) -> None:
         st.markdown(r.pergunta)
     with st.chat_message("assistant"):
         (st.error if r.erro else st.markdown)(r.texto)
-        if r.etapas:
-            detalhe = " · ".join(f"{nome.lower()} {seg(t)}" for nome, t in r.etapas)
-            st.caption(f"⏱ {seg(r.tempo_total)} ({detalhe}) · modelo {r.modelo}")
-        for aviso in r.avisos:
-            st.caption(f"↻ {aviso}")
         if r.sql:
-            with st.expander(f"Consulta e registros · {len(r.dados)}{'+' if r.truncado else ''} linha(s)",
-                             expanded=bool(r.erro)):
+            with st.expander(f"Ver dados e consulta · {len(r.dados)}{'+' if r.truncado else ''} registro(s)",
+                             expanded=bool(r.erro), icon=":material/table_view:"):
                 if r.observacao:
                     st.caption(f"Premissa: {r.observacao}")
                 st.code(r.sql, language="sql")
+                if r.etapas:
+                    detalhe = " · ".join(f"{nome.lower()} {seg(t)}" for nome, t in r.etapas)
+                    st.caption(f"Tempo: {seg(r.tempo_total)} ({detalhe}) · modelo {r.modelo}")
+                for aviso in r.avisos:
+                    st.caption(aviso)
                 if not r.dados.empty:
                     st.dataframe(r.dados, hide_index=True, width="stretch")
                     st.download_button("Baixar CSV", r.dados.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
@@ -81,7 +78,7 @@ pergunta = st.chat_input("Ex.: quanto a Torre Jatobá tem em atraso?") or escolh
 if pergunta:
     with st.chat_message("user"):
         st.markdown(pergunta)
-    with st.status("Consultando os dados…", expanded=True) as status:
+    with st.status("Consultando os dados…", expanded=False) as status:
         def progresso(passo: str) -> None:
             status.update(label=passo)
             st.write(passo)

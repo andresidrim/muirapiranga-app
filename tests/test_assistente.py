@@ -173,6 +173,6 @@ def test_mede_etapas_e_informa_progresso(con, ro, carla):
     passos = []
     llm = LLMFalso(["SELECT count(*) FROM vw_contrato WHERE vigente"])
     r = ass.perguntar("Quantos contratos vigentes?", carla, llm, ro, con_log=con, progresso=passos.append)
-    assert [n for n, _ in r.etapas] == ["Gerando a consulta", "Executando a consulta", "Escrevendo a resposta"]
-    assert passos == ["Gerando a consulta…", "Executando a consulta…", "Escrevendo a resposta…"]
+    assert [n for n, _ in r.etapas] == ["Interpretando a pergunta", "Consultando os dados", "Escrevendo a resposta"]
+    assert passos == ["Interpretando a pergunta…", "Consultando os dados…", "Escrevendo a resposta…"]
     assert r.tempo_total >= 0 and r.modelo == "-"

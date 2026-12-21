@@ -32,7 +32,7 @@ def pct(v: float | None, casas: int = 2) -> str:
 
 
 def regras(texto_md: str, aberto: bool = False) -> None:
-    with st.expander("📏 Regras aplicadas", expanded=aberto):
+    with st.expander("Regras aplicadas", expanded=aberto, icon=":material/rule:"):
         st.markdown(texto_md)
 
 

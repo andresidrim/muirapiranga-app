@@ -111,7 +111,7 @@ REGRAS_CLIENTES = """
 - **Mesma pessoa** quando: (1) o CPF é igual comparando só os dígitos (`001.599.991-70` = `00159999170`); ou
   (2) o cadastro não tem CPF e o nome (sem acento e sem diferença de maiúsculas) e o telefone são iguais aos de outro cadastro.
 - **Homônimos não são fundidos:** mesmo nome com CPFs diferentes são pessoas diferentes.
-- O cadastro mais antigo vira o **canônico**. Nenhum cadastro é apagado: a ligação fica na tabela `pessoa_canonica`.
+- O cadastro mais antigo vira o **cadastro principal**. Nenhum cadastro é apagado: os duplicados ficam ligados ao principal.
 """
 
 

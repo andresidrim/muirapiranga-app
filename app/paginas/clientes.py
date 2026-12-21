@@ -15,7 +15,7 @@ m1, m2, m3 = st.columns(3)
 def cartao(col, rotulo, metrica, ajuda):
     linha = comp.loc[metrica]
     col.metric(rotulo, f"{int(linha.com_tratamento):,}".replace(",", "."),
-               f"{int(linha.diferenca):+d} vs. sem deduplicar", delta_color="off", help=ajuda)
+               f"{int(linha.diferenca):+d} vs. base original", delta_color="off", help=ajuda)
 
 
 cartao(m1, "Clientes compradores distintos", "Clientes compradores distintos",
@@ -25,38 +25,37 @@ cartao(m2, "Compraram mais de uma unidade", "Compraram mais de uma unidade",
 cartao(m3, "Pessoas cadastradas", "Pessoas cadastradas", "Cadastros únicos depois da deduplicação")
 
 multi = comp.loc["Compraram mais de uma unidade"]
-st.info(f"**Sem tratar os duplicados**, a Muirapiranga enxergaria só **{int(multi.sem_tratamento)}** clientes com mais "
-        f"de uma unidade, em vez de **{int(multi.com_tratamento)}**: quase metade da base de clientes recorrentes "
-        "fica escondida porque a mesma pessoa comprou cada unidade com um cadastro diferente. "
-        "O número de compradores, ao contrário, fica inflado.")
+st.info(f"**Base original × dados corrigidos:** com os cadastros duplicados, apareceriam só "
+        f"**{int(multi.sem_tratamento)}** clientes com mais de uma unidade, em vez de **{int(multi.com_tratamento)}**. "
+        "Muitos clientes recorrentes compraram cada unidade com um cadastro diferente. Já o total de compradores "
+        "ficaria inflado.", icon=":material/info:")
 
-st.subheader("Com e sem tratamento")
+st.subheader("Base original × dados corrigidos")
 st.dataframe(comp.reset_index(), hide_index=True, width="stretch",
-             column_config={"metrica": "Métrica", "sem_tratamento": "Sem deduplicar",
-                            "com_tratamento": "Com deduplicação", "diferenca": "Diferença",
+             column_config={"metrica": "Métrica", "sem_tratamento": "Base original",
+                            "com_tratamento": "Dados corrigidos", "diferenca": "Diferença",
                             "variacao_pct": col_pct("Variação")})
 
 dups, multis, homs = a.clientes_duplicados(c), a.clientes_multi(c), a.homonimos(c)
 t1, t2, t3 = st.tabs([f"Cadastros duplicados ({len(dups)})", f"Mais de uma unidade ({len(multis)})",
                       f"Homônimos não fundidos ({len(homs)})"])
 with t1:
-    st.caption("Cada linha é um cadastro que foi ligado a outro mais antigo. Nada foi apagado.")
+    st.caption("Cada linha é um cadastro duplicado ligado ao cadastro principal da mesma pessoa. Nada foi apagado.")
     st.dataframe(dups, hide_index=True, width="stretch",
-                 column_config={"id_canonico": "Id canônico", "nome_canonico": "Nome (canônico)",
-                                "cpf_canonico": "CPF (canônico)", "id_duplicado": "Id duplicado",
+                 column_config={"id_canonico": "Id principal", "nome_canonico": "Cadastro principal",
+                                "cpf_canonico": "CPF (principal)", "id_duplicado": "Id duplicado",
                                 "nome_duplicado": "Nome (duplicado)", "cpf_duplicado": "CPF (duplicado)",
                                 "telefone": "Telefone", "regra": "Regra",
                                 "contratos_no_duplicado": "Contratos no duplicado",
-                                "contratos_no_canonico": "Contratos no canônico"})
+                                "contratos_no_canonico": "Contratos no principal"})
 with t2:
-    st.caption(f"{int((multis.cadastros_usados > 1).sum())} destes clientes só aparecem como compradores de mais de "
-               "uma unidade depois da deduplicação (compraram com cadastros diferentes).")
+    st.caption(f"{int((multis.cadastros_usados > 1).sum())} destes clientes compraram com cadastros diferentes "
+               "e só aparecem aqui depois da correção.")
     st.dataframe(multis, hide_index=True, width="stretch",
                  column_config={"id_cliente": "Id", "cliente": "Cliente", "cpf": "CPF", "unidades": "Unidades",
                                 "cadastros_usados": "Cadastros usados", "projetos": "Projetos",
                                 "valor_total": col_dinheiro("Valor total")})
 with t3:
-    st.caption("Mesmo nome, CPFs diferentes: tratados como pessoas diferentes. "
-               "Uma regra só por nome fundiria estes clientes por engano.")
+    st.caption("Mesmo nome, CPFs diferentes: são pessoas diferentes e continuam separadas.")
     st.dataframe(homs, hide_index=True, width="stretch",
                  column_config={"nome": "Nome", "cpfs_distintos": "CPFs distintos", "cpfs": "CPFs"})

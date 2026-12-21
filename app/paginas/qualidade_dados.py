@@ -24,7 +24,7 @@ for v, df in acao:
                            f"{v.codigo}.csv", "text/csv", key=f"dl_{v.codigo}")
 
 st.subheader("Tratado automaticamente")
-st.caption("A aplicação lê a base original através de views que aplicam estas regras. Nenhum registro antigo foi alterado.")
+st.caption("Estas regras são aplicadas automaticamente na leitura dos dados. Nenhum registro original foi alterado.")
 linhas = ["| Problema | Registros | O que a aplicação faz |", "|---|--:|---|"]
 linhas += [f"| {v.titulo} | {v.contagem(df)} | {v.regra} |" for v, df in auto]
 st.markdown("\n".join(linhas))

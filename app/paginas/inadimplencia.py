@@ -16,9 +16,9 @@ m2.metric("% da carteira em aberto", f"{r['atraso_30'] / r['carteira'] * 100:.1f
 m3.metric("Clientes nessa situação", f"{r['clientes']}", help=f"{r['contratos']} contratos")
 m4.metric("Carteira em aberto", mi(r["carteira"]), help="Saldo de todas as parcelas, vencidas e a vencer, dos contratos vigentes")
 
-st.info(f"**Sem tratamento** a base indicaria **{mi(cru['atraso_30'])}** em atraso e **{cru['clientes']} clientes**. "
-        "A diferença vem sobretudo de parcelas de contratos já distratados que continuam \"em aberto\" na base, "
-        "das parcelas duplicadas e de pagamentos registrados sem data.")
+st.info(f"**Base original × dados corrigidos:** lida sem correções, a base mostraria **{mi(cru['atraso_30'])}** em atraso "
+        f"e **{cru['clientes']} clientes**. A diferença vem de parcelas de contratos já distratados que continuavam em "
+        "aberto, de parcelas lançadas em duplicidade e de pagamentos registrados sem data.", icon=":material/info:")
 
 st.subheader("Por projeto")
 proj = a.inadimplencia_por_projeto(c)
@@ -46,11 +46,12 @@ with d:
                                 "contratos": "Contratos"})
 
 sem = a.contratos_sem_pagamento(c)
-st.subheader("⚠️ Contratos vigentes que nunca receberam nenhum pagamento")
+st.subheader("Contratos vigentes que nunca receberam nenhum pagamento")
 st.warning(f"**{len(sem)} contratos** estão como vendidos, com o primeiro vencimento há mais de 30 dias e "
            f"nenhum pagamento registrado. Somam **{mi(sem['valor_atraso'].sum())}**, ou "
            f"**{sem['valor_atraso'].sum() / r['atraso_30'] * 100:.0f}%** de todo o atraso. "
-           "Ou a venda não se concretizou e a unidade está travada, ou há pagamentos que não foram lançados.")
+           "Ou a venda não se concretizou e a unidade está travada, ou há pagamentos que não foram lançados.",
+           icon=":material/warning:")
 st.dataframe(sem, hide_index=True, width="stretch",
              column_config={"id_contrato": "Contrato", "projeto": "Projeto", "id_unidade": "Unidade",
                             "cliente": "Cliente", "dt_assinatura": "Assinatura", "forma_pagamento": "Pagamento",

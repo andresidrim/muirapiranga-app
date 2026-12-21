@@ -108,7 +108,7 @@ VERIFICACOES: list[Verificacao] = [
            FROM pessoa_canonica pc JOIN pessoa p USING (id_pessoa) WHERE pc.id_pessoa <> pc.id_canonico ORDER BY p.nome"""),
     Verificacao(
         "status_grafias", "Mesma situação escrita de formas diferentes", "Tratado automaticamente", "–",
-        "Normalizada nas views (ex.: 'Ativo', 'Ativo ', 'ATIVO' e 'ativo' viram ativo).",
+        "Padronizada na leitura dos dados (ex.: 'Ativo', 'Ativo ', 'ATIVO' e 'ativo' viram ativo).",
         """SELECT 'unidade' AS tabela, situacao AS valor_na_base, count(*) AS registros FROM unidade GROUP BY situacao
            UNION ALL
            SELECT 'contrato', situacao, count(*) FROM contrato GROUP BY situacao ORDER BY 1, 2"""),

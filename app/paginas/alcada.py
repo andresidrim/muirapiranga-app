@@ -15,9 +15,9 @@ m2.metric("Desconto além da alçada", mi(r["valor_fora"]),
           help="Soma de (desconto − alçada) × preço de tabela")
 m3.metric("Desconto total nesses contratos", mi(r["desconto_total"]))
 
-st.info(f"**Pegadinha evitada:** se a análise usasse a política de hoje (3% comercial, 8% gerente) em vez da vigente "
-        f"na data de cada venda, apareceriam **{a.alcada_com_politica_atual(c)}** contratos irregulares, "
-        f"e não {r['contratos']}.")
+st.info(f"**Política da época de cada venda:** cada contrato é avaliado pela política vigente na data em que foi "
+        f"fechado. Aplicar a política atual (3% comercial, 8% gerente) a todo o histórico apontaria "
+        f"{a.alcada_com_politica_atual(c)} contratos, e não {r['contratos']}.", icon=":material/info:")
 
 st.subheader("Como cada contrato se enquadra")
 st.dataframe(a.alcada_status(c), hide_index=True, width="stretch",

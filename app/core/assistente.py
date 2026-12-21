@@ -338,21 +338,21 @@ def perguntar(pergunta: str, usuario: Usuario, llm: LLM, con_leitura: sqlite3.Co
 
     llm.avisar = avisar
     try:
-        gerado = etapa("Gerando a consulta", lambda: llm.gerar_json(INSTRUCOES_SQL, prompt))
+        gerado = etapa("Interpretando a pergunta", lambda: llm.gerar_json(INSTRUCOES_SQL, prompt))
         r.sql, r.observacao = (gerado.get("sql") or "").strip(), gerado.get("observacao")
         r.tentativas = 1
         if not r.sql:
             r.texto = r.observacao or "Não encontrei nos dados como responder a essa pergunta."
             return r
         try:
-            r.dados, r.truncado = etapa("Executando a consulta", lambda: executar(con, r.sql))
+            r.dados, r.truncado = etapa("Consultando os dados", lambda: executar(con, r.sql))
         except (sqlite3.DatabaseError, AssistenteErro) as e:
             erro = e
-            gerado = etapa("Corrigindo a consulta", lambda: llm.gerar_json(
+            gerado = etapa("Ajustando a consulta", lambda: llm.gerar_json(
                 INSTRUCOES_SQL, f"{prompt}\n\nSua consulta anterior:\n{r.sql}\nfalhou com o erro: {erro}\nCorrija-a."))
             r.sql, r.observacao = (gerado.get("sql") or "").strip(), gerado.get("observacao") or r.observacao
             r.tentativas = 2
-            r.dados, r.truncado = etapa("Executando a consulta corrigida", lambda: executar(con, r.sql))
+            r.dados, r.truncado = etapa("Consultando os dados novamente", lambda: executar(con, r.sql))
         r.sql = limpar_sql(r.sql)
         r.texto = etapa("Escrevendo a resposta", lambda: llm.gerar_texto(
             INSTRUCOES_RESPOSTA,
